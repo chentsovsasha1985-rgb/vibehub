@@ -125,6 +125,7 @@ def api_bunker():
 
 @app.route("/api/craft", methods=["GET", "POST"])
 def api_craft():
+    global craft_chat
     now = time.time()
     for k in [k for k, v in craft_players.items() if now - v["t"] > 10]:
         del craft_players[k]
@@ -134,9 +135,16 @@ def api_craft():
         craft_players[u] = {"x": d.get("x", 0), "y": d.get("y", 1), "z": d.get("z", 0), "t": now}
         if "blk" in d:
             k = d["blk"]
-            if d.get("mat") == "air": craft_blocks.pop(k, None)
-            else: craft_blocks[k] = d.get("mat", "stone")
-    return jsonify({"players": craft_players, "blocks": craft_blocks})
+            if d.get("mat") == "air":
+                craft_blocks.pop(k, None); craft_signs.pop(k, None)
+            else:
+                craft_blocks[k] = d.get("mat", "stone")
+                if d.get("sign"): craft_signs[k] = d["sign"][:24]
+        if d.get("msg"):
+            craft_chat.append(f"{u}: {d['msg'][:50]}")
+            craft_chat = craft_chat[-20:]
+        if d.get("regen"): gen_world()
+    return jsonify({"players": craft_players, "blocks": craft_blocks, "signs": craft_signs, "chat": craft_chat})
 
 @app.route("/")
 def index():
@@ -270,57 +278,30 @@ document.getElementById("chat").innerHTML=d.chat.map(x=>"<div>"+x+"</div>").join
 def page_craft():
     return '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>VibeCraft 3D</title><style>
-body{margin:0;overflow:hidden;background:#87ceeb;font-family:monospace;user-select:none}
-#ui{position:fixed;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;color:#fff;text-shadow:1px 1px #000;font-weight:bold;z-index:9}
-#aim{position:fixed;top:50%;left:50%;width:14px;height:14px;margin:-7px;border:2px solid rgba(255,255,255,0.8);border-radius:50%;pointer-events:none;z-index:9}
-.pad{position:fixed;bottom:14px;left:14px;display:grid;grid-template-columns:repeat(3,48px);gap:5px;z-index:9}
-.pad button,.act button{height:48px;background:rgba(20,20,20,0.65);color:#fff;border:1px solid #fff;border-radius:10px;font-weight:bold}
-.act{position:fixed;bottom:14px;right:14px;display:flex;flex-direction:column;gap:6px;z-index:9}
+*{box-sizing:border-box} body{margin:0;overflow:hidden;background:#87ceeb;font-family:monospace;user-select:none}
+#wrap{position:fixed;inset:0;transform-origin:center center}
+.rot{width:100vh!important;height:100vw!important;top:50%!important;left:50%!important;transform:translate(-50%,-50%) rotate(90deg)!important}
+#ui{position:absolute;top:6px;left:6px;right:6px;display:flex;flex-wrap:wrap;gap:4px;justify-content:space-between;color:#fff;text-shadow:1px 1px #000;font-weight:bold;z-index:9;font-size:11px}
+#ui button{background:rgba(0,0,0,0.65);color:#fff;border:1px solid #fff;border-radius:6px;padding:4px 7px;font-weight:bold;font-size:11px}
+#aim{position:absolute;top:50%;left:50%;width:12px;height:12px;margin:-6px;border:2px solid #fff;border-radius:50%;pointer-events:none;z-index:9}
+#chat{position:absolute;top:36px;left:6px;width:210px;max-height:95px;overflow-y:auto;background:rgba(0,0,0,0.45);color:#fff;font-size:10px;padding:4px;border-radius:6px;z-index:9}
+#cinp{position:absolute;top:134px;left:6px;display:flex;gap:3px;z-index:9}
+#cinp input{width:155px;background:rgba(0,0,0,0.65);color:#fff;border:1px solid #888;border-radius:5px;padding:3px 5px;font-size:11px}
+#cinp button{background:#238636;color:#fff;border:none;border-radius:5px;padding:3px 7px;font-weight:bold}
+.pad{position:absolute;bottom:12px;left:12px;display:grid;grid-template-columns:repeat(3,44px);gap:4px;z-index:9}
+.pad button,.act button{height:44px;background:rgba(20,20,20,0.65);color:#fff;border:1px solid #fff;border-radius:9px;font-weight:bold;font-size:11px}
+.act{position:absolute;bottom:12px;right:12px;display:flex;flex-direction:column;gap:5px;z-index:9}
 </style>
 <script src="/static/three.min.js"></script>
-</head><body>
-<div id="ui"><a href="/" style="color:#ff0;text-decoration:none"><- Хаб</a><span id="mat">Блок: КАМЕНЬ</span></div>
+</head><body><div id="wrap">
+<div id="ui"><div><a href="/" style="color:#ff0;text-decoration:none"><-Хаб</a> <span id="hp">HP:10</span></div>
+<div><button onclick="togRot()">ПОВОРОТ</button> <button onclick="togMode()" id="mbtn">КРЕАТИВ</button> <button onclick="sync({regen:1})">МИР+</button></div></div>
+<div id="chat"></div>
+<div id="cinp"><input id="msg" placeholder="Чат..."><button onclick="sndChat()">OK</button></div>
 <div id="aim"></div>
 <div class="pad"><div></div><button ontouchstart="k.w=1" ontouchend="k.w=0" onmousedown="k.w=1" onmouseup="k.w=0">W</button><div></div>
 <button ontouchstart="k.a=1" ontouchend="k.a=0" onmousedown="k.a=1" onmouseup="k.a=0">A</button>
 <button ontouchstart="k.s=1" ontouchend="k.s=0" onmousedown="k.s=1" onmouseup="k.s=0">S</button>
 <button ontouchstart="k.d=1" ontouchend="k.d=0" onmousedown="k.d=1" onmouseup="k.d=0">D</button></div>
-<div class="act"><button onclick="nextMat()">БЛОК</button><button style="background:#1f6feb" onclick="jump()">ПРЫЖОК</button><button style="background:#238636" onclick="putBlk()">СТАВИТЬ</button><button style="background:#da3633" onclick="delBlk()">ЛОМАТЬ</button></div>
+<div class="act"><button onclick="nextMat()" id="mat">КАМЕНЬ</button><button style="background:#1f6feb" onclick="jump()">ПРЫЖОК</button><button style="background:#238636" onclick="putBlk()">СТАВИТЬ</button><button style="background:#da3633" onclick="delBlk()">ЛОМАТЬ</button></div>
 <script>
-let u=localStorage.getItem("vh_u")||prompt("\u041d\u0438\u043a:","Gleb")||"Gleb";localStorage.setItem("vh_u",u);
-const sc=new THREE.Scene();sc.background=new THREE.Color(0x87ceeb);sc.fog=new THREE.Fog(0x87ceeb,10,35);
-const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,100);cam.position.set(0,2.2,4);
-const ren=new THREE.WebGLRenderer({antialias:true});ren.setSize(innerWidth,innerHeight);document.body.appendChild(ren.domElement);
-sc.add(new THREE.AmbientLight(0xffffff,0.75));const sun=new THREE.DirectionalLight(0xffffff,0.6);sun.position.set(8,15,10);sc.add(sun);
-const geo=new THREE.BoxGeometry(1,1,1),edges=new THREE.EdgesGeometry(geo);
-const mats={grass:new THREE.MeshLambertMaterial({color:0x4caf50}),stone:new THREE.MeshLambertMaterial({color:0x8b949e}),wood:new THREE.MeshLambertMaterial({color:0x8d5524}),diamond:new THREE.MeshLambertMaterial({color:0x00e5ff})};
-const mKeys=["stone","wood","diamond","grass"],mNames=["\u041a\u0410\u041c\u0415\u041d\u042c","\u0414\u0415\u0420\u0415\u0412\u041e","\u0410\u041b\u041c\u0410\u0417","\u0422\u0420\u0410\u0412\u0410"];
-let mi=0,yaw=0,pitch=0,vy=0,k={w:0,a:0,s:0,d:0},meshes={},avatars={};
-function nextMat(){mi=(mi+1)%4;document.getElementById("mat").innerText="\u0411\u043b\u043e\u043a: "+mNames[mi];}
-function jump(){if(vy==0)vy=0.18;}
-let lx=0,ly=0,drag=false;
-ren.domElement.onmousedown=ren.domElement.ontouchstart=e=>{drag=true;let t=e.touches?e.touches[0]:e;lx=t.clientX;ly=t.clientY;};
-window.onmouseup=window.ontouchend=()=>{drag=false;};
-window.onmousemove=window.ontouchmove=e=>{if(!drag)return;let t=e.touches?e.touches[0]:e;yaw-=(t.clientX-lx)*0.007;pitch=Math.max(-1.3,Math.min(1.3,pitch-(t.clientY-ly)*0.007));lx=t.clientX;ly=t.clientY;};
-const ray=new THREE.Raycaster();
-function putBlk(){ray.setFromCamera({x:0,y:0},cam);let h=ray.intersectObjects(Object.values(meshes));if(h.length){let p=h[0].object.position.clone().add(h[0].face.normal);sync({blk:Math.round(p.x)+","+Math.round(p.y)+","+Math.round(p.z),mat:mKeys[mi]});}}
-function delBlk(){ray.setFromCamera({x:0,y:0},cam);let h=ray.intersectObjects(Object.values(meshes));if(h.length){let p=h[0].object.position;if(p.y>0)sync({blk:Math.round(p.x)+","+Math.round(p.y)+","+Math.round(p.z),mat:"air"});}}
-function sync(ex){ex.u=u;ex.x=+cam.position.x.toFixed(1);ex.y=+cam.position.y.toFixed(1);ex.z=+cam.position.z.toFixed(1);fetch("/api/craft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(ex)});}
-async function poll(){try{let r=await fetch("/api/craft");let d=await r.json();
-for(let id in meshes)if(!d.blocks[id]){sc.remove(meshes[id]);delete meshes[id];}
-for(let id in d.blocks)if(!meshes[id]){let[x,y,z]=id.split(",").map(Number);let m=new THREE.Mesh(geo,mats[d.blocks[id]]||mats.stone);m.position.set(x,y,z);m.add(new THREE.LineSegments(edges,new THREE.LineBasicMaterial({color:0x222222})));sc.add(m);meshes[id]=m;}
-for(let n in avatars)if(!d.players[n]||n==u){sc.remove(avatars[n]);delete avatars[n];}
-for(let n in d.players)if(n!=u){let p=d.players[n];if(!avatars[n]){let av=new THREE.Mesh(new THREE.BoxGeometry(0.6,1.6,0.6),new THREE.MeshLambertMaterial({color:0xff3333}));sc.add(av);avatars[n]=av;}avatars[n].position.set(p.x,p.y-0.5,p.z);}
-}catch(e){}setTimeout(poll,300);}poll();setInterval(()=>sync({}),500);
-function anim(){requestAnimationFrame(anim);cam.rotation.order="YXZ";cam.rotation.y=yaw;cam.rotation.x=pitch;
-let sp=0.09,fw=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),rt=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
-let np=cam.position.clone();
-if(k.w)np.addScaledVector(fw,sp);if(k.s)np.addScaledVector(fw,-sp);if(k.d)np.addScaledVector(rt,sp);if(k.a)np.addScaledVector(rt,-sp);
-let bx=Math.round(np.x),bz=Math.round(np.z),by=Math.floor(cam.position.y-1.2);
-if(!meshes[bx+","+by+","+bz] && !meshes[bx+","+(by+1)+","+bz]){cam.position.x=np.x;cam.position.z=np.z;}
-cam.position.y+=vy;let fl=2.2;for(let y=1;y<8;y++)if(meshes[Math.round(cam.position.x)+","+y+","+Math.round(cam.position.z)])fl=y+2.2;if(cam.position.y>fl)vy-=0.01;else{cam.position.y=fl;vy=0;}
-ren.render(sc,cam);}anim();
-</script></body></html>'''
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080)
