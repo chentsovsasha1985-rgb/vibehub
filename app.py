@@ -305,3 +305,7 @@ def page_craft():
 <button ontouchstart="k.d=1" ontouchend="k.d=0" onmousedown="k.d=1" onmouseup="k.d=0">D</button></div>
 <div class="act"><button onclick="nextMat()" id="mat">КАМЕНЬ</button><button style="background:#1f6feb" onclick="jump()">ПРЫЖОК</button><button style="background:#238636" onclick="putBlk()">СТАВИТЬ</button><button style="background:#da3633" onclick="delBlk()">ЛОМАТЬ</button></div>
 <script>
+</script></div></body></html>'''
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080)
